@@ -56,6 +56,10 @@
   .ep.st-proc{border-left-color:var(--curso)}
   .ep.st-done{border-left-color:var(--hecho)}
   .ep.drag-over{outline:2px dashed var(--coral);outline-offset:2px}
+  .ep-bar{height:6px;background:var(--pend)}
+  .ep-bar>i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--coral),var(--curso));transition:width .4s}
+  .ep.st-proc .ep-bar>i{background:var(--curso)}
+  .ep.st-done .ep-bar>i{background:var(--hecho)}
   .ep-head{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:14px 18px;cursor:pointer;user-select:none}
   .ep.st-proc .ep-head{background:var(--curso-soft)}
   .ep.st-done .ep-head{background:var(--hecho-soft)}
@@ -178,7 +182,7 @@
 
   <div class="festivos">
     <h2>🗓️ Festivos a tener en cuenta</h2>
-    <p class="note">Entregas (Camila, Bogotá, PM) y feedbacks (Madrid, AM) se desfasan ~7h. Al fijar una fecha de entrega o lanzamiento, te avisa si cae en festivo de algún país.</p>
+    <p class="note">Entregas (Camila, Bogotá, PM) y feedbacks (Madrid, AM) se desfasan ~7h. Al fijar una fecha de entrega o lanzamiento, te avisa si cae en festivo de algún país. ⚠️ marca los festivos de los próximos 7 días.</p>
     <div class="fgrid">
       <div class="fcol"><h3>🇪🇸 España (Madrid)</h3><ul id="fest-es"></ul></div>
       <div class="fcol"><h3>🇨🇴 Colombia (Bogotá)</h3><ul id="fest-co"></ul></div>
@@ -290,7 +294,11 @@ function canvasTasks(ep){ return CANVAS.filter(t=>!t.brandOnly||ep.brand); }
 function colTasks(ep,c){ const arr=c==='BL'?BLOOM : c==='CV'?canvasTasks(ep) : CLIENTE; return arr.filter(t=>!isHidden(ep,t.key)); }
 function keysFor(ep){ let ks=BLOOM.map(t=>t.key).concat(canvasTasks(ep).map(t=>t.key)); if(ep.brand) ks=ks.concat(CLIENTE.map(t=>t.key)); return ks.filter(k=>!isHidden(ep,k)); }
 
-function pubDate(ep){ return (store._eps[ep.n]&&store._eps[ep.n].date)||ep.date||''; }
+// las fechas son "huecos" fijos (domingos): el episodio toma la fecha de la posición que ocupa
+function getSlots(){ let s=store._slots; const def=EPISODES.map(e=>e.date); if(!s||s.length!==def.length) s=def.slice(); return s; }
+function slotIndexOf(n){ return getOrder().indexOf(n); }
+function pubDate(ep){ const i=slotIndexOf(ep.n); return (i>=0?getSlots()[i]:'')||''; }
+function setSlotDate(n,iso){ const s=getSlots(); const i=slotIndexOf(n); if(i<0) return; s[i]=iso; store._slots=s; save(); }
 function defaultState(ep){ const pd=pubDate(ep); if(!pd) return 0; return (new Date(pd+'T12:00:00')<TODAY)?2:0; }
 function cell(n,k){ return (store[n]&&store[n][k])||{}; }
 function getState(ep,k){ const c=cell(ep.n,k); return c.s!==undefined?c.s:defaultState(ep); }
@@ -356,6 +364,7 @@ function render(){
           <div class="dprog">${epDone}/${ks.length} · ${pct}%</div>
         </div>
       </div>
+      <div class="ep-bar"><i style="width:${pct}%"></i></div>
       <div class="ep-body"><div class="cols ${ep.brand?'c3':'c2'}">${cols}</div></div>`;
     cont.appendChild(card);
   });
@@ -392,7 +401,7 @@ function bind(){
     inp.addEventListener('change',e=>{
       if(!EDIT)return; e.stopPropagation(); const n=+inp.dataset.ep, ep=epByN(n);
       keysFor(ep).forEach(k=>{ if(!cell(n,k).d){ const cur=getDate(ep,k); if(cur) setDate(n,k,cur); } });
-      setEp(n,'date',inp.value); checkHoliday(inp.value); render();
+      setSlotDate(n,inp.value); checkHoliday(inp.value); render();
     });
   });
   // editar nombre / responsable de tarea (global)
@@ -493,8 +502,18 @@ function checkHoliday(iso){
     alert('⚠️ El '+d+' es festivo en:\n\n'+a.join('\n')+'\n\nEse equipo no trabaja. Considera mover la fecha.'); }
 }
 function renderFest(){
-  $('fest-es').innerHTML=FEST_ES.map(f=>`<li>${f.n}<span>${f.d}</span></li>`).join('');
-  $('fest-co').innerHTML=FEST_CO.map(f=>`<li>${f.n}<span>${f.d}</span></li>`).join('');
+  const cap=(s)=>s.charAt(0).toUpperCase()+s.slice(1);
+  const upcoming=map=>Object.entries(map)
+    .map(([iso,n])=>({n,d:new Date(iso+'T12:00:00')}))
+    .filter(o=>{const days=(o.d-TODAY)/86400000; return days>=0 && days<=75;})
+    .sort((a,b)=>a.d-b.d);
+  const li=o=>{ const days=Math.round((o.d-TODAY)/86400000);
+    const soon=days<=7?' ⚠️':'';
+    const lbl=cap(o.d.toLocaleDateString('es-ES',{weekday:'long',day:'numeric',month:'long'}));
+    return `<li>${o.n}${soon}<span>${lbl}</span></li>`; };
+  const es=upcoming(HOL_ES), co=upcoming(HOL_CO);
+  $('fest-es').innerHTML=es.length?es.map(li).join(''):'<li>Sin festivos próximos<span></span></li>';
+  $('fest-co').innerHTML=co.length?co.map(li).join(''):'<li>Sin festivos próximos<span></span></li>';
 }
 $('expand').addEventListener('click',()=>{EPISODES.forEach(e=>store._open[e.n]=true);save();render();});
 $('collapse').addEventListener('click',()=>{EPISODES.forEach(e=>store._open[e.n]=false);save();render();});
