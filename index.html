@@ -172,7 +172,7 @@
     </div>
   </div>
 
-  <footer>Hecho con Claude Code · Vibe Coding · <button class="reset" id="reset">Reiniciar todo</button></footer>
+  <footer>Hecho con Claude Code · Vibe Coding · <button class="reset" id="export">⬇️ Exportar datos</button> · <button class="reset" id="reset">Reiniciar todo</button></footer>
 </div>
 
 <script>
@@ -455,6 +455,11 @@ function renderFest(){
 $('expand').addEventListener('click',()=>{EPISODES.forEach(e=>store._open[e.n]=true);save();render();});
 $('collapse').addEventListener('click',()=>{EPISODES.forEach(e=>store._open[e.n]=false);save();render();});
 $('reset').addEventListener('click',()=>{if(confirm('¿Reiniciar TODO (estados, fechas, tareas, orden) a valores por defecto?')){localStorage.removeItem(KEY);location.reload();}});
+$('export').addEventListener('click',()=>{
+  const blob=new Blob([JSON.stringify(store,null,2)],{type:'application/json'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+  a.download='edc-dashboard-datos.json'; document.body.appendChild(a); a.click(); a.remove();
+});
 
 tick(); setInterval(tick,1000); renderFest(); render();
 </script>
