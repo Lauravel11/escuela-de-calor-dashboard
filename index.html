@@ -123,6 +123,18 @@
   footer{margin-top:24px;text-align:center;color:var(--muted);font-size:.78rem}
   .reset{background:none;border:1px solid var(--line);color:var(--muted);border-radius:9px;padding:6px 12px;font:inherit;font-size:.78rem;cursor:pointer}
   .reset:hover{border-color:var(--coral);color:var(--coral)}
+  .mode{display:inline-flex;align-items:center;gap:6px;border-radius:9px;padding:5px 11px;font-size:.76rem;font-weight:600}
+  .mode.edit{background:var(--curso-soft);color:#6b4e0e;border:1px solid #f0d79a}
+  .mode.view{background:var(--pink-soft);color:var(--coral-d);border:1px solid var(--pink)}
+  #sync{font-size:.72rem;color:var(--muted);font-weight:400}
+  /* modo solo lectura: ocultar todo lo de editar */
+  body.readonly .grip,body.readonly .cgrip,body.readonly .tgrip,
+  body.readonly .add-task,body.readonly .t-del,
+  body.readonly #reset,body.readonly #export,body.readonly .edit-hint{display:none!important}
+  body.readonly [contenteditable]{pointer-events:none}
+  body.readonly .t-date,body.readonly .pub-date{pointer-events:none;border-color:transparent;background:transparent;color:var(--muted)}
+  body.readonly .task{cursor:default}
+  body.readonly [contenteditable]:hover{background:none}
 </style>
 </head>
 <body>
@@ -151,6 +163,7 @@
     <span class="sp"><i class="dot d-hecho"></i> Hecho</span>
     <button class="mini" id="expand">Desplegar todo</button>
     <button class="mini" id="collapse">Plegar todo</button>
+    <span class="mode" id="mode"></span><span id="sync"></span>
     <span class="edit-hint">⠿ arrastra para reordenar (episodios, columnas y tareas) · ✎ clica para editar · ＋ tarea para añadir</span>
     <span class="people">
       <span class="person-key"><i class="pdot" style="background:var(--p-andrea)"></i>Andrea</span>
@@ -175,7 +188,18 @@
   <footer>Hecho con Claude Code · Vibe Coding · <button class="reset" id="export">⬇️ Exportar datos</button> · <button class="reset" id="reset">Reiniciar todo</button></footer>
 </div>
 
-<script>
+<script type="module">
+// ============ Sincronización en vivo (Supabase) ============
+const SUPA_URL='https://zzggyikyyymhyucrupoz.supabase.co';
+const SUPA_KEY='sb_publishable_2GJ8Trsyof6ltLnvEb9FQQ_hhJrvgrh';
+const EDIT_SECRET=new URLSearchParams(location.search).get('edit')||'';
+const EDIT=!!EDIT_SECRET;
+let sb=null, remoteApplying=false, saveTimer=null;
+try{
+  const {createClient}=await import('https://esm.sh/@supabase/supabase-js@2');
+  sb=createClient(SUPA_URL,SUPA_KEY);
+}catch(e){ console.warn('Sin conexión a la base de datos: modo local.'); }
+
 const PCOLORS={Andrea:'var(--p-andrea)',Laura:'var(--p-laura)',Natalia:'var(--p-natalia)',Camila:'var(--p-camila)',Cliente:'var(--p-cliente)','Laura + Andrea':'var(--p-equipo)','Andrea + Laura':'var(--p-equipo)'};
 const whoColor=w=>PCOLORS[w]||'var(--muted)';
 
@@ -230,12 +254,31 @@ const STATES=['Pendiente','En proceso','Hecho'];
 const KEY='edc-dash-t5-v5';
 let store=JSON.parse(localStorage.getItem(KEY)||'{}');
 store._open=store._open||{}; store._eps=store._eps||{};
-let BLOOM=store._bloom?JSON.parse(JSON.stringify(store._bloom)):JSON.parse(JSON.stringify(DEF_BLOOM));
-let CANVAS=store._canvas?JSON.parse(JSON.stringify(store._canvas)):JSON.parse(JSON.stringify(DEF_CANVAS));
-let CLIENTE=store._cliente?JSON.parse(JSON.stringify(store._cliente)):JSON.parse(JSON.stringify(DEF_CLIENTE));
+let BLOOM,CANVAS,CLIENTE;
+function deriveTasks(){
+  BLOOM=store._bloom?JSON.parse(JSON.stringify(store._bloom)):JSON.parse(JSON.stringify(DEF_BLOOM));
+  CANVAS=store._canvas?JSON.parse(JSON.stringify(store._canvas)):JSON.parse(JSON.stringify(DEF_CANVAS));
+  CLIENTE=store._cliente?JSON.parse(JSON.stringify(store._cliente)):JSON.parse(JSON.stringify(DEF_CLIENTE));
+}
+deriveTasks();
 const TODAY=new Date(); TODAY.setHours(0,0,0,0);
 
-function save(){localStorage.setItem(KEY,JSON.stringify(store));}
+function save(){ localStorage.setItem(KEY,JSON.stringify(store)); if(EDIT&&!remoteApplying) pushRemote(); }
+function pushRemote(){
+  if(!sb) return; clearTimeout(saveTimer);
+  saveTimer=setTimeout(async()=>{
+    setSync('…');
+    const {error}=await sb.rpc('save_board',{p_secret:EDIT_SECRET,p_data:store});
+    setSync(error?'⚠️ error al guardar':'✓ guardado');
+  },600);
+}
+function applyRemote(data){
+  if(!data) return; remoteApplying=true;
+  store=data; store._open=store._open||{}; store._eps=store._eps||{};
+  deriveTasks(); localStorage.setItem(KEY,JSON.stringify(store)); render();
+  remoteApplying=false;
+}
+function setSync(txt){ const el=document.getElementById('sync'); if(el) el.textContent=txt; }
 function saveTasks(){store._bloom=BLOOM;store._canvas=CANVAS;store._cliente=CLIENTE;save();}
 function epByN(n){return EPISODES.find(e=>e.n===n);}
 function getOrder(){ let o=store._order; const all=EPISODES.map(e=>e.n); if(!o||o.length!==all.length||!all.every(x=>o.includes(x))) o=all.slice(); return o; }
@@ -333,6 +376,7 @@ function bind(){
   }));
   // cambiar estado de tarea
   document.querySelectorAll('.task').forEach(el=>el.addEventListener('click',(e)=>{
+    if(!EDIT) return;
     if(e.target.classList.contains('t-date')||e.target.hasAttribute('contenteditable')||e.target.classList.contains('t-del')||e.target.classList.contains('tgrip')) return;
     const n=+el.dataset.ep,k=el.dataset.k,cur=getState(epByN(n),k);
     setState(n,k,(cur+1)%3); render();
@@ -340,13 +384,13 @@ function bind(){
   // fechas de entrega
   document.querySelectorAll('.t-date').forEach(inp=>{
     inp.addEventListener('click',e=>e.stopPropagation());
-    inp.addEventListener('change',e=>{e.stopPropagation();setDate(+inp.dataset.ep,inp.dataset.k,inp.value);checkHoliday(inp.value);render();});
+    inp.addEventListener('change',e=>{if(!EDIT)return;e.stopPropagation();setDate(+inp.dataset.ep,inp.dataset.k,inp.value);checkHoliday(inp.value);render();});
   });
   // fecha de lanzamiento (independiente: congela las de tarea)
   document.querySelectorAll('.pub-date').forEach(inp=>{
     inp.addEventListener('click',e=>e.stopPropagation());
     inp.addEventListener('change',e=>{
-      e.stopPropagation(); const n=+inp.dataset.ep, ep=epByN(n);
+      if(!EDIT)return; e.stopPropagation(); const n=+inp.dataset.ep, ep=epByN(n);
       keysFor(ep).forEach(k=>{ if(!cell(n,k).d){ const cur=getDate(ep,k); if(cur) setDate(n,k,cur); } });
       setEp(n,'date',inp.value); checkHoliday(inp.value); render();
     });
@@ -355,7 +399,7 @@ function bind(){
   document.querySelectorAll('.t-name,.t-who').forEach(el=>{
     el.addEventListener('click',e=>e.stopPropagation());
     el.addEventListener('blur',()=>{
-      const arr=colArr(el.dataset.col), t=arr.find(x=>x.key===el.dataset.k); if(!t) return;
+      if(!EDIT)return; const arr=colArr(el.dataset.col), t=arr.find(x=>x.key===el.dataset.k); if(!t) return;
       const f=el.classList.contains('t-name')?'name':'who', v=el.textContent.trim();
       if(v && t[f]!==v){ t[f]=v; saveTasks(); render(); }
     });
@@ -363,18 +407,18 @@ function bind(){
   // editar título / invitada
   document.querySelectorAll('[data-field]').forEach(el=>{
     el.addEventListener('click',e=>e.stopPropagation());
-    el.addEventListener('blur',()=>setEp(+el.dataset.ep,el.dataset.field,el.textContent.trim()));
+    el.addEventListener('blur',()=>{if(!EDIT)return;setEp(+el.dataset.ep,el.dataset.field,el.textContent.trim());});
   });
   // borrar tarea
   document.querySelectorAll('.t-del').forEach(el=>el.addEventListener('click',e=>{
-    e.stopPropagation(); const c=el.dataset.col,k=el.dataset.k,n=+el.closest('.task').dataset.ep,arr=colArr(c),t=arr.find(x=>x.key===k);
+    if(!EDIT)return; e.stopPropagation(); const c=el.dataset.col,k=el.dataset.k,n=+el.closest('.task').dataset.ep,arr=colArr(c),t=arr.find(x=>x.key===k);
     if(confirm('¿Borrar la tarea "'+(t?t.name:k)+'" solo de este episodio?')){
       hideTask(n,k); render();
     }
   }));
   // añadir tarea
   document.querySelectorAll('.add-task').forEach(el=>el.addEventListener('click',e=>{
-    e.stopPropagation(); const c=el.dataset.col;
+    if(!EDIT)return; e.stopPropagation(); const c=el.dataset.col;
     const name=prompt('Nombre de la nueva tarea:'); if(!name) return;
     const def=c==='CV'?'Camila':c==='CL'?'Cliente':'Laura';
     const who=prompt('Responsable:',def)||'';
@@ -384,7 +428,7 @@ function bind(){
   // ---- DRAG & DROP ----
   document.querySelectorAll('.ep .grip').forEach(g=>{
     g.addEventListener('click',e=>e.stopPropagation());
-    g.addEventListener('dragstart',e=>{DRAG={type:'ep',n:+g.closest('.ep').dataset.ep};e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text','');});
+    g.addEventListener('dragstart',e=>{if(!EDIT){e.preventDefault();return;}DRAG={type:'ep',n:+g.closest('.ep').dataset.ep};e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text','');});
   });
   document.querySelectorAll('.ep').forEach(card=>{
     card.addEventListener('dragover',e=>{ if(DRAG&&DRAG.type==='ep'){e.preventDefault();card.classList.add('drag-over');} });
@@ -399,7 +443,7 @@ function bind(){
   });
   document.querySelectorAll('.col .cgrip').forEach(g=>{
     g.addEventListener('click',e=>e.stopPropagation());
-    g.addEventListener('dragstart',e=>{e.stopPropagation();DRAG={type:'col',c:g.closest('.col').dataset.col};e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text','');});
+    g.addEventListener('dragstart',e=>{if(!EDIT){e.preventDefault();return;}e.stopPropagation();DRAG={type:'col',c:g.closest('.col').dataset.col};e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text','');});
   });
   document.querySelectorAll('.col').forEach(col=>{
     col.addEventListener('dragover',e=>{ if(DRAG&&DRAG.type==='col'){e.preventDefault();e.stopPropagation();col.classList.add('drag-over');} });
@@ -414,7 +458,7 @@ function bind(){
   });
   document.querySelectorAll('.task .tgrip').forEach(g=>{
     g.addEventListener('click',e=>e.stopPropagation());
-    g.addEventListener('dragstart',e=>{const t=g.closest('.task');DRAG={type:'task',col:t.dataset.col,k:t.dataset.k};e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text','');});
+    g.addEventListener('dragstart',e=>{if(!EDIT){e.preventDefault();return;}const t=g.closest('.task');DRAG={type:'task',col:t.dataset.col,k:t.dataset.k};e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text','');});
   });
   document.querySelectorAll('.task').forEach(t=>{
     t.addEventListener('dragover',e=>{ if(DRAG&&DRAG.type==='task'&&DRAG.col===t.dataset.col){e.preventDefault();t.classList.add('drag-over');} });
@@ -461,7 +505,26 @@ $('export').addEventListener('click',()=>{
   a.download='edc-dashboard-datos.json'; document.body.appendChild(a); a.click(); a.remove();
 });
 
+// modo edición / solo lectura
+const modeEl=$('mode');
+if(EDIT){ modeEl.className='mode edit'; modeEl.textContent='✏️ Modo edición'; }
+else { document.body.classList.add('readonly'); modeEl.className='mode view'; modeEl.textContent='👁️ Solo lectura'; }
+
 tick(); setInterval(tick,1000); renderFest(); render();
+
+// cargar estado compartido y escuchar cambios en vivo
+async function initRemote(){
+  if(!sb) return;
+  try{
+    const {data,error}=await sb.from('board').select('data').eq('id',1).single();
+    if(!error && data && data.data) applyRemote(data.data);
+  }catch(e){ console.warn('No se pudo cargar el estado compartido.'); }
+  sb.channel('board-rt')
+    .on('postgres_changes',{event:'UPDATE',schema:'public',table:'board'},payload=>{
+      if(!EDIT && payload.new && payload.new.data) applyRemote(payload.new.data);
+    }).subscribe();
+}
+initRemote();
 </script>
 </body>
 </html>
